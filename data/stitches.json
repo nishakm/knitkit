@@ -1,0 +1,55 @@
+[
+  {
+    "abbr": "2/2/2 RPC",
+    "name": "2/2/2 Right Purl Cross",
+    "steps": [
+      "Slip the next 4 stitches onto a cable needle and hold at the back of the work.",
+      "Knit the next 2 stitches from the left needle.",
+      "Move the 2 left-most stitches of the cable needle back to the left needle, then purl them.",
+      "Knit the remaining 2 stitches from the cable needle."
+    ],
+    "notes": "Check your pattern's legend. Cross direction and which stitches are purled can differ between designers."
+  },
+  {
+    "abbr": "C4F",
+    "name": "Cable 4 Front",
+    "steps": [
+      "Slip 2 stitches onto a cable needle and hold at the front of the work.",
+      "Knit the next 2 stitches from the left needle.",
+      "Knit the 2 stitches from the cable needle."
+    ],
+    "notes": "Front crossing leans left."
+  },
+  {
+    "abbr": "C4B",
+    "name": "Cable 4 Back",
+    "steps": [
+      "Slip 2 stitches onto a cable needle and hold at the back of the work.",
+      "Knit the next 2 stitches from the left needle.",
+      "Knit the 2 stitches from the cable needle."
+    ],
+    "notes": "Back crossing leans right."
+  },
+  {
+    "abbr": "k2tog",
+    "name": "Knit 2 together",
+    "steps": ["Insert the right needle through the next 2 stitches as if to knit.", "Knit them as one stitch."],
+    "notes": "Right-leaning decrease."
+  },
+  {
+    "abbr": "ssk",
+    "name": "Slip, slip, knit",
+    "steps": [
+      "Slip 2 stitches one at a time, as if to knit.",
+      "Insert the left needle into the front of both slipped stitches.",
+      "Knit them together."
+    ],
+    "notes": "Left-leaning decrease."
+  },
+  {
+    "abbr": "yo",
+    "name": "Yarn over",
+    "steps": ["Bring the yarn to the front between the needles, then over the right needle to the back."],
+    "notes": "Creates a new stitch and a small hole."
+  }
+]
