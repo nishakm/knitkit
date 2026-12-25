@@ -1,6 +1,6 @@
 // Offline support: cache the app shell, serve cache first, refresh in the background.
 // Bump VERSION whenever any app file changes so users get the update.
-const VERSION = "v1";
+const VERSION = "v2";
 const CACHE = `knit-helper-${VERSION}`;
 const SHELL = [
   "./", "index.html", "styles.css", "manifest.webmanifest",

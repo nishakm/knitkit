@@ -265,7 +265,7 @@ function stitchesView() {
     const err = el("p", { class: "error", role: "alert" });
     openSheet(
       el("h2", {}, existing ? "Edit stitch" : "Add a stitch"),
-      el("label", {}, "Abbreviation", f.abbr), el("label", {}, "Name", f.name),
+      el("div", { class: "pair" }, el("label", {}, "Abbreviation", f.abbr), el("label", {}, "Name", f.name)),
       el("label", {}, "Steps (one per line)", f.steps), el("label", {}, "Notes (optional)", f.notes), err,
       el("button", { class: "btn primary", onclick: () => {
         const msg = saveCustomStitch({ id: existing?.id, abbr: f.abbr.value, name: f.name.value, steps: f.steps.value.split("\n"), notes: f.notes.value });
