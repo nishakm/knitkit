@@ -9,8 +9,7 @@
     {
       "binding": "DB",
       "database_name": "knitkit",
-      // Replace with the id that `npx wrangler d1 create knitkit` prints. Any value works locally.
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      "database_id": "aace1e5b-f7c9-4db3-b96a-3655e8b00e46",
       "migrations_dir": "migrations"
     }
   ],
