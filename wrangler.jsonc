@@ -1,0 +1,22 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "knitkit",
+  "main": "worker/index.js",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "assets": { "directory": "public", "binding": "ASSETS" },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "knitkit",
+      // Replace with the id that `npx wrangler d1 create knitkit` prints. Any value works locally.
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "vars": { "MAIL_FROM": "Knit Helper <codes@knitkit.xyz>" },
+  // Daily clean-up of old sign-in codes and sessions.
+  "triggers": { "crons": ["17 4 * * *"] },
+  "observability": { "enabled": true }
+  // Secrets, set with `npx wrangler secret put <NAME>`: RESEND_API_KEY, OWNER_EMAIL
+}

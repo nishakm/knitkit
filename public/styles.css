@@ -13,12 +13,12 @@ h1 { font-size: 1.6rem; margin: 8px 0 12px; } h2 { font-size: 1.1rem; margin: 0 
 .error { color: var(--danger); min-height: 1.2em; } .result { font-weight: 600; min-height: 1.4em; }
 label { display: block; margin: 10px 0; font-size: .9rem; color: var(--muted); }
 input, select, textarea { width: 100%; font: inherit; color: var(--fg); background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 10px; margin-top: 4px; }
-input[type=checkbox] { width: auto; margin-right: 6px; } input[type=range] { padding: 0; }
+input[type=checkbox] { width: auto; margin-right: 6px; }
 .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 10px 0; } .row > input, .row > label { flex: 1; margin: 0; }
 .btn { font: inherit; padding: 10px 16px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); color: var(--fg); min-height: 44px; cursor: pointer; text-decoration: none; display: inline-block; }
 .btn.primary { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
 .btn.danger { color: var(--danger); border-color: var(--danger); margin-top: 12px; }
-.btn:disabled { opacity: .4; } .btn.on { outline: 2px solid var(--accent); }
+.btn:disabled { opacity: .4; }
 .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 14px; margin: 14px 0; }
 .counter { display: flex; align-items: center; gap: 10px; margin: 8px 0; } .counter .label { width: 70px; color: var(--muted); }
 .counter select { margin: 0; flex: 1; }
@@ -30,10 +30,8 @@ input[type=checkbox] { width: auto; margin-right: 6px; } input[type=range] { pad
 .back { display: inline-block; margin: 6px 0; color: var(--accent); text-decoration: none; }
 .abbr { font: inherit; font-weight: 700; color: var(--accent); background: none; border: 0; border-bottom: 2px dotted var(--accent); padding: 0; cursor: pointer; }
 .preview { white-space: pre-wrap; }
-.imgwrap { position: relative; overflow: auto; margin-top: 8px; border: 1px solid var(--line); } .imgwrap img { display: block; width: 100%; max-width: none; }
-.bar { position: absolute; left: 0; right: 0; background: rgba(255, 213, 0, .35); border-top: 2px solid #c9a400; border-bottom: 2px solid #c9a400; pointer-events: none; }
 nav { position: fixed; bottom: 0; left: 0; right: 0; display: flex; background: var(--card); border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom); }
-nav a { flex: 1; text-align: center; padding: 14px 4px; color: var(--muted); text-decoration: none; font-size: .85rem; } nav a.active { color: var(--accent); font-weight: 700; }
+nav a { flex: 1 1 auto; text-align: center; padding: 14px 3px; color: var(--muted); text-decoration: none; font-size: .85rem; } nav a.active { color: var(--accent); font-weight: 700; }
 dialog { width: min(92vw, 520px); border: 1px solid var(--line); border-radius: 16px; background: var(--card); color: var(--fg); padding: 18px; max-height: 85vh; }
 dialog::backdrop { background: rgba(0, 0, 0, .5); } dialog .btn { margin-top: 10px; }
 /* Short screens (e.g. iPhone SE): compact sheets so forms fit without scrolling to reach the buttons. */
@@ -44,3 +42,7 @@ dialog::backdrop { background: rgba(0, 0, 0, .5); } dialog .btn { margin-top: 10
   dialog textarea[rows="5"] { height: calc(4.35em + 22px); }
   dialog .error { margin: 4px 0; } dialog .btn { margin-top: 4px; }
 }
+@media (max-width: 380px) { nav a { font-size: .75rem; } }
+.sync { font-size: .85rem; margin: 4px 0; }
+.friend { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; padding: 12px 4px; overflow-wrap: anywhere; } .friend span { display: block; }
+.other { margin-top: 12px; }

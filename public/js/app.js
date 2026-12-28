@@ -1,7 +1,9 @@
 import { state, save, newProject, getProject, deleteProject, exportBackup, importBackup } from "./store.js";
-import { loadBundled, allStitches, findStitch, saveCustomStitch, deleteCustomStitch, abbreviationRegex } from "./stitches.js";
+import { loadLibrary, refreshLibrary, allStitches, findStitch, saveStitch, deleteStitch, abbreviationRegex } from "./stitches.js";
 import { convertGauge, estimateYardage, spaceChanges } from "./calculators.js";
-import { putFile, getFile, deleteFile } from "./idb.js";
+import { MAX_TEXT } from "./records.js";
+import { startSync, schedule, statusText, needsSignIn } from "./sync.js";
+import { accountView, friendsView } from "./account.js";
 
 const app = document.getElementById("app");
 const sheet = document.getElementById("sheet");
@@ -20,9 +22,13 @@ function el(tag, props = {}, ...kids) {
 const buzz = () => navigator.vibrate?.(10);
 
 function openSheet(...content) {
-  sheet.replaceChildren(...content, el("button", { class: "btn", onclick: () => sheet.close() }, "Close"));
+  sheet.replaceChildren(...content.filter(Boolean), el("button", { class: "btn", onclick: () => sheet.close() }, "Close"));
   if (!sheet.open) sheet.showModal();
 }
+const closeSheet = () => sheet.open && sheet.close();
+let sheetClosed = null;
+const onSheetClose = (fn) => (sheetClosed = fn);
+sheet.addEventListener("close", () => { const fn = sheetClosed; sheetClosed = null; fn?.(); });
 sheet.addEventListener("click", (e) => { if (e.target === sheet) sheet.close(); });
 
 function showStitch(s) {
@@ -51,23 +57,81 @@ function linkifyStitches(text) {
 }
 
 // ---------- router ----------
-const tabs = [["#/", "Projects"], ["#/stitches", "Stitches"], ["#/calc", "Calculators"], ["#/backup", "Backup"]];
-let objectUrl = null;
+const tabs = [["#/", "Projects"], ["#/stitches", "Stitches"], ["#/calc", "Calculators"], ["#/backup", "Backup"], ["#/account", "Account"]];
 
 function render() {
-  if (objectUrl) { URL.revokeObjectURL(objectUrl); objectUrl = null; }
+  needsRedraw = false;
+  drawView();
+  window.scrollTo(0, 0);
+}
+
+function drawView() {
   const hash = location.hash || "#/";
   const route = hash.split("/")[1] || "";
-  document.querySelectorAll("nav a").forEach((a) => a.classList.toggle("active", a.getAttribute("href") === (route === "project" ? "#/" : hash)));
-  releaseWake();
+  const tab = { project: "#/", friends: "#/account" }[route] || hash;
+  document.querySelectorAll("nav a").forEach((a) => a.classList.toggle("active", a.getAttribute("href") === tab));
+  refreshPosition = null;
   if (route === "project") projectView(hash.split("/")[2]);
   else if (route === "stitches") stitchesView();
   else if (route === "calc") calcView();
   else if (route === "backup") backupView();
+  else if (route === "account") accountView(ui);
+  else if (route === "friends") friendsView(ui);
   else projectsView();
-  window.scrollTo(0, 0);
 }
 window.addEventListener("hashchange", render);
+
+const show = (...kids) => app.replaceChildren(...kids.filter(Boolean));
+const statusLine = () => el("p", { class: "muted sync", "aria-live": "polite" }, statusText());
+const ui = { el, openSheet, closeSheet, onSheetClose, show, statusLine, render };
+
+// ---------- updates arriving from other devices ----------
+let refreshPosition = null; // set by an open project
+let needsRedraw = false;
+let lastTyped = 0;
+for (const type of ["input", "keydown", "focusin"]) document.addEventListener(type, () => (lastTyped = Date.now()));
+
+/** True while someone is part-way through typing, so the screen mustn't be redrawn. */
+function typing() {
+  const a = document.activeElement;
+  if (!a?.matches?.("input, textarea, select") || a.matches("[type=checkbox], [type=file]")) return false;
+  // A name that hasn't been committed yet would be lost; a text box left alone for a while is safe.
+  if (a.tagName === "INPUT" && a.type !== "range" && a.value !== a.defaultValue) return true;
+  return Date.now() - lastTyped < 30_000;
+}
+const openProject = () => (location.hash.startsWith("#/project/") ? location.hash.split("/")[2] : null);
+
+function redraw() {
+  if (sheet.open || typing()) { needsRedraw = true; return; }
+  needsRedraw = false;
+  const y = window.scrollY;
+  drawView();
+  window.scrollTo(0, y);
+}
+// Wait a moment after leaving a field, so a tap on a button isn't lost to a redraw.
+const settle = () => setTimeout(() => { if (needsRedraw) redraw(); }, 600);
+document.addEventListener("focusout", (e) => {
+  if (!e.target.matches?.("input, textarea, select")) return;
+  settle();
+  schedule(700); // fetch anything held back while typing
+});
+sheet.addEventListener("close", settle);
+
+/** `keys` lists changed records; null means another tab changed something. */
+function remoteChange(keys) {
+  const route = (location.hash || "#/").split("/")[1] || "";
+  const id = openProject();
+  const has = (kind) => !keys || [...keys].some((k) => k.startsWith(`${kind}:`));
+  if (id) {
+    if (!keys || keys.has(`project:${id}`) || has("stitch")) redraw();
+    else if (keys.has(`pos:${id}`)) refreshPosition?.();
+  } else if (route === "" ? has("project") || has("pos") : route === "stitches" ? has("stitch") : route === "account" && !keys) redraw();
+}
+
+function showStatus() {
+  document.querySelectorAll(".sync").forEach((e) => (e.textContent = statusText()));
+  if (needsSignIn() && location.hash === "#/account" && !document.querySelector("input[type=email]")) redraw();
+}
 
 // ---------- projects list ----------
 function projectsView() {
@@ -80,28 +144,18 @@ function projectsView() {
   input.addEventListener("keydown", (e) => e.key === "Enter" && add());
   app.replaceChildren(
     el("h1", {}, "Projects"),
+    state.sync && !needsSignIn() ? statusLine() : el("p", {}, el("a", { class: "back", href: "#/account" }, needsSignIn() ? "Sign in again to keep syncing" : "Sign in to use your projects on other devices")),
     el("div", { class: "row" }, input, el("button", { class: "btn primary", onclick: add }, "Add")),
     state.projects.length
       ? el("ul", { class: "list" }, state.projects.map((p) =>
           el("li", {}, el("a", { href: `#/project/${p.id}` },
             el("strong", {}, p.name),
-            el("span", { class: "muted" }, `${p.sections[p.pos.section]} · row ${p.pos.row} · repeat ${p.pos.iteration}`)))))
+            el("span", { class: "muted" }, `${p.sections[p.pos.section] ?? p.sections[0]} · row ${p.pos.row} · repeat ${p.pos.iteration}`)))))
       : el("p", { class: "muted" }, "No projects yet. Add one to start counting.")
   );
 }
 
 // ---------- project / counter ----------
-let wakeLock = null;
-async function toggleWake(btn) {
-  if (wakeLock) return releaseWake(btn);
-  try {
-    wakeLock = await navigator.wakeLock.request("screen");
-    wakeLock.addEventListener("release", () => { wakeLock = null; btn?.classList.remove("on"); });
-    btn?.classList.add("on");
-  } catch { alert("Keeping the screen awake isn't available in this browser."); }
-}
-function releaseWake(btn) { wakeLock?.release(); wakeLock = null; btn?.classList.remove("on"); }
-
 function projectView(id) {
   const p = getProject(id);
   if (!p) { location.hash = "#/"; return; }
@@ -123,7 +177,6 @@ function projectView(id) {
 
   const posBox = el("div", { class: "card" });
   const textBox = el("div", { class: "card" });
-  const patBox = el("div", { class: "card" });
 
   function refresh() {
     const sec = el("select", { "aria-label": "Piece section", onchange: (e) => change((pos) => (pos.section = +e.target.value)) },
@@ -136,79 +189,29 @@ function projectView(id) {
       el("div", { class: "row" },
         el("button", { class: "btn primary", onclick: () => change((pos) => { pos.row += 1; pos.stitch = 0; }) }, "Next row"),
         el("button", { class: "btn", disabled: !p.undo.length, onclick: () => { p.pos = JSON.parse(p.undo.pop()); save(); refresh(); } }, "Undo")));
-    if (p.patternType === "image") placeBar();
   }
+  refreshPosition = refresh;
 
   // pattern text with tappable abbreviations
   function renderText() {
-    const ta = el("textarea", { rows: "5", placeholder: "Paste or type pattern rows, e.g. “Row 3: k2, 2/2/2 RPC, k2tog”", "aria-label": "Pattern text" }, p.text);
+    const ta = el("textarea", { rows: "5", maxlength: String(MAX_TEXT), placeholder: "Paste or type pattern rows, e.g. “Row 3: k2, 2/2/2 RPC, k2tog”", "aria-label": "Pattern text" }, p.text);
     ta.addEventListener("input", () => { p.text = ta.value; save(); });
     const preview = el("div", { class: "preview" }, linkifyStitches(p.text));
     ta.addEventListener("change", () => preview.replaceChildren(linkifyStitches(p.text)));
-    textBox.replaceChildren(el("h2", {}, "Pattern text"), ta, el("p", { class: "muted" }, "Tap a highlighted abbreviation to see how to work it:"), preview);
+    textBox.replaceChildren(el("h2", {}, "Pattern text"), ta, el("p", { class: "muted" }, "Tap a highlighted abbreviation to see how to work it:"), preview, ...(p.copies || []).map(otherVersion));
   }
 
-  // pattern file
-  let bar;
-  function placeBar() {
-    if (!bar) return;
-    if (p.bar.linked) bar.style.top = `${p.bar.y + (p.pos.row - 1) * p.bar.rowHeight}px`;
-    else bar.style.top = `${p.bar.y}px`;
-    bar.style.height = `${p.bar.rowHeight}px`;
-  }
-  async function renderPattern() {
-    const pick = el("input", { type: "file", accept: "image/*,application/pdf", "aria-label": "Import pattern file" });
-    pick.addEventListener("change", async () => {
-      const f = pick.files[0];
-      if (!f) return;
-      if (p.patternId) await deleteFile(p.patternId);
-      p.patternId = p.id;
-      p.patternType = f.type === "application/pdf" ? "pdf" : "image";
-      await putFile(p.patternId, f);
-      save();
-      renderPattern();
-    });
-    const kids = [el("h2", {}, "Pattern file"), pick];
-    if (p.patternId) {
-      const blob = await getFile(p.patternId);
-      if (blob) {
-        if (objectUrl) URL.revokeObjectURL(objectUrl);
-        objectUrl = URL.createObjectURL(blob);
-        if (p.patternType === "pdf") {
-          kids.push(el("a", { class: "btn", href: objectUrl, target: "_blank", rel: "noopener" }, "Open PDF"));
-        } else {
-          const zoom = el("input", { type: "range", min: "50", max: "300", value: "100", "aria-label": "Zoom" });
-          const img = el("img", { src: objectUrl, alt: "Pattern", draggable: "false" });
-          bar = el("div", { class: "bar" });
-          const wrap = el("div", { class: "imgwrap" }, img, bar);
-          zoom.addEventListener("input", () => (img.style.width = `${zoom.value}%`));
-          wrap.addEventListener("click", (e) => {
-            const r = wrap.getBoundingClientRect();
-            p.bar.y = Math.max(0, Math.round(e.clientY - r.top - (p.bar.linked ? (p.pos.row - 1) * p.bar.rowHeight : 0) - p.bar.rowHeight / 2));
-            save(); placeBar();
-          });
-          const rh = el("input", { type: "number", min: "1", value: p.bar.rowHeight, "aria-label": "Row height in pixels" });
-          rh.addEventListener("change", () => { p.bar.rowHeight = Math.max(1, +rh.value || 24); save(); placeBar(); });
-          const link = el("input", { type: "checkbox", checked: p.bar.linked, "aria-label": "Move bar with row counter" });
-          link.addEventListener("change", () => { p.bar.linked = link.checked; save(); placeBar(); });
-          kids.push(
-            el("label", {}, "Zoom ", zoom),
-            el("p", { class: "muted" }, "Tap the pattern to place the highlight bar on your current row."),
-            el("div", { class: "row" }, el("label", {}, "Row height (px) ", rh), el("label", {}, link, " Move bar with row counter")),
-            wrap);
-          requestAnimationFrame(placeBar);
-        }
-        kids.push(el("button", { class: "btn danger", onclick: async () => {
-          if (!confirm("Remove this pattern file?")) return;
-          await deleteFile(p.patternId);
-          p.patternId = p.patternType = null; save(); bar = null; renderPattern();
-        } }, "Remove file"));
-      }
-    }
-    patBox.replaceChildren(...kids);
+  /** Text that was changed on two devices at once: the version that lost is offered here. */
+  function otherVersion(text) {
+    const drop = (keep) => { p.copies = p.copies.filter((t) => t !== text).concat(keep); save(); renderText(); };
+    return el("div", { class: "note other" },
+      el("strong", {}, "Another device had different text"),
+      el("div", { class: "preview" }, text),
+      el("div", { class: "row" },
+        el("button", { class: "btn", onclick: () => { const mine = p.text; p.text = text; drop(mine.trim() ? [mine] : []); } }, "Use this version"),
+        el("button", { class: "btn", onclick: () => { if (confirm("Discard this other version?")) drop([]); } }, "Discard")));
   }
 
-  const wakeBtn = el("button", { class: "btn" , onclick: () => toggleWake(wakeBtn) }, "Keep screen on");
   const nameIn = el("input", { type: "text", value: p.name, maxlength: "100", "aria-label": "Project name" });
   nameIn.addEventListener("change", () => { p.name = nameIn.value.trim() || p.name; save(); });
   const secIn = el("input", { type: "text", value: p.sections.join(", "), "aria-label": "Sections, comma separated" });
@@ -221,20 +224,21 @@ function projectView(id) {
 
   app.replaceChildren(
     el("a", { href: "#/", class: "back" }, "← Projects"),
+    state.sync ? statusLine() : "",
     el("label", {}, "Name", nameIn),
     posBox,
-    el("div", { class: "row" }, wakeBtn),
     el("label", {}, "Sections (comma separated)", secIn),
-    textBox, patBox,
-    el("button", { class: "btn danger", onclick: async () => {
-      if (!confirm(`Delete "${p.name}"? This can't be undone.`)) return;
-      if (p.patternId) await deleteFile(p.patternId);
+    textBox,
+    el("button", { class: "btn danger", onclick: () => {
+      if (!confirm(`Delete "${p.name}"${state.sync ? " on all your devices" : ""}? This can't be undone.`)) return;
       deleteProject(p.id); location.hash = "#/";
     } }, "Delete project"));
-  refresh(); renderText(); renderPattern();
+  refresh(); renderText();
 }
 
 // ---------- stitches ----------
+const isOwner = () => !!state.sync?.user.owner && !needsSignIn();
+
 function stitchesView() {
   const search = el("input", { type: "search", placeholder: "Search stitches", "aria-label": "Search stitches" });
   const list = el("ul", { class: "list" });
@@ -243,17 +247,22 @@ function stitchesView() {
     list.replaceChildren(...allStitches()
       .filter((s) => !q || s.abbr.toLowerCase().includes(q) || s.name.toLowerCase().includes(q))
       .map((s) => el("li", {}, el("button", { class: "linkrow", onclick: () => showStitch2(s) },
-        el("strong", {}, s.abbr), el("span", { class: "muted" }, s.name + (s.builtin ? "" : " · yours"))))));
+        el("strong", {}, s.abbr), el("span", { class: "muted" }, s.name + (s.shared ? "" : " · yours"))))));
   };
   const showStitch2 = (s) => {
-    if (s.builtin) return showStitch(s);
+    if (s.shared && !isOwner()) return showStitch(s);
+    const err = el("p", { class: "error", role: "alert" });
     openSheet(
       el("h2", {}, s.abbr), el("p", { class: "muted" }, s.name),
       s.steps.length ? el("ol", {}, s.steps.map((x) => el("li", {}, x))) : null,
       s.notes ? el("p", { class: "note" }, s.notes) : null,
       el("div", { class: "row" },
         el("button", { class: "btn", onclick: () => stitchForm(s) }, "Edit"),
-        el("button", { class: "btn danger", onclick: () => { if (confirm(`Delete ${s.abbr}?`)) { deleteCustomStitch(s.id); sheet.close(); draw(); } } }, "Delete")));
+        el("button", { class: "btn danger", onclick: async () => {
+          if (!confirm(s.shared ? `Delete ${s.abbr} from the library for everyone?` : `Delete ${s.abbr}?`)) return;
+          try { await deleteStitch(s); sheet.close(); draw(); } catch (e) { err.textContent = e.message; }
+        } }, "Delete")),
+      s.shared ? el("p", { class: "muted" }, "This is in the shared library. Changes show for everyone.") : null, err);
   };
   const stitchForm = (existing) => {
     const f = {
@@ -263,13 +272,22 @@ function stitchesView() {
       notes: el("textarea", { rows: "2" }, existing?.notes || ""),
     };
     const err = el("p", { class: "error", role: "alert" });
+    const share = el("input", { type: "checkbox", checked: !!existing?.shared, disabled: !!existing?.shared });
     openSheet(
       el("h2", {}, existing ? "Edit stitch" : "Add a stitch"),
       el("div", { class: "pair" }, el("label", {}, "Abbreviation", f.abbr), el("label", {}, "Name", f.name)),
-      el("label", {}, "Steps (one per line)", f.steps), el("label", {}, "Notes (optional)", f.notes), err,
-      el("button", { class: "btn primary", onclick: () => {
-        const msg = saveCustomStitch({ id: existing?.id, abbr: f.abbr.value, name: f.name.value, steps: f.steps.value.split("\n"), notes: f.notes.value });
-        if (msg) err.textContent = msg; else { sheet.close(); draw(); }
+      el("label", {}, "Steps (one per line)", f.steps), el("label", {}, "Notes (optional)", f.notes),
+      isOwner() ? el("label", {}, share, existing?.shared ? "In the shared library: changes show for everyone" : "Add to the shared library for everyone") : null, err,
+      el("button", { class: "btn primary", onclick: async (e) => {
+        const btn = e.currentTarget;
+        btn.disabled = true;
+        err.textContent = "";
+        try {
+          await saveStitch({ abbr: f.abbr.value, name: f.name.value, steps: f.steps.value.split("\n"), notes: f.notes.value }, existing, share.checked);
+          sheet.close();
+          draw();
+        } catch (x) { err.textContent = x.message; }
+        btn.disabled = false;
       } }, "Save"));
   };
   search.addEventListener("input", draw);
@@ -313,17 +331,17 @@ function backupView() {
   const doImport = async () => {
     const f = file.files[0];
     if (!f) return (msg.textContent = "Choose a backup file first.");
-    if (mode.value === "replace" && !confirm("Replace all current projects and stitches?")) return;
+    if (mode.value === "replace" && !confirm(`Replace all current projects and stitches${state.sync ? " on all your devices" : ""}?`)) return;
     try {
       const r = importBackup(await f.text(), mode.value);
-      msg.textContent = `Imported ${r.projects} project(s) and ${r.stitches} stitch(es). Pattern files are not included in backups, so re-attach them.`;
+      msg.textContent = `Imported ${r.projects} project(s) and ${r.stitches} stitch(es).`;
     } catch (e) { msg.textContent = e.message; }
   };
   app.replaceChildren(
     el("h1", {}, "Backup"),
-    el("p", {}, `Your data lives only in this browser. Last backup: ${last}.`),
+    el("p", {}, `${state.sync ? "Your data syncs to your account. A backup is a separate copy you keep yourself." : "Your data lives only in this browser."} Last backup: ${last}.`),
     el("div", { class: "card" }, el("h2", {}, "Export"),
-      el("p", { class: "muted" }, "Saves projects, positions and your custom stitches as a file. Pattern files aren't included."),
+      el("p", { class: "muted" }, "Saves projects, positions and your custom stitches as a file."),
       el("button", { class: "btn primary", onclick: () => { exportBackup(); backupView(); } }, "Export backup")),
     el("div", { class: "card" }, el("h2", {}, "Import"), file, mode, el("button", { class: "btn", onclick: doImport }, "Import"), msg));
 }
@@ -332,4 +350,15 @@ function backupView() {
 document.querySelector("nav").replaceChildren(...tabs.map(([h, t]) => el("a", { href: h }, t)));
 navigator.storage?.persist?.();
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
-loadBundled().then(render);
+const updateLibrary = () => refreshLibrary().then((changed) => { if (changed) remoteChange(new Set(["stitch:library"])); });
+loadLibrary().then(() => {
+  render();
+  updateLibrary();
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) updateLibrary(); });
+  window.addEventListener("online", updateLibrary);
+  startSync({
+    heldProject: () => (typing() ? openProject() : null),
+    changed: remoteChange,
+    status: showStatus,
+  });
+});

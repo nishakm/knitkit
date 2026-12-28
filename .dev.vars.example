@@ -1,0 +1,4 @@
+# Copy to .dev.vars (git-ignored) for local use.
+OWNER_EMAIL="you@example.com"
+# Prints sign-in codes in the terminal instead of emailing them. Never set this on the live Worker.
+DEV_LOG_CODES="true"

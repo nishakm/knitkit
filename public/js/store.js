@@ -1,7 +1,9 @@
 // App state in localStorage, plus JSON backup export/import.
+import { MAX_TEXT, validId, stitchData } from "./records.js";
+
 const KEY = "knit-helper:v1";
 
-const empty = () => ({ version: 1, projects: [], customStitches: [], lastBackup: null });
+const empty = () => ({ version: 1, projects: [], customStitches: [], lastBackup: null, sync: null });
 
 function load() {
   try {
@@ -13,13 +15,34 @@ function load() {
 
 export const state = load();
 
+let afterSave = () => {};
+export const onSave = (fn) => (afterSave = fn);
+
+/** Save a change the user made: keeps it here and lets sync know. */
 export function save() {
+  persist();
+  afterSave();
+}
+
+/** Write to this browser only. */
+export function persist() {
   try {
     localStorage.setItem(KEY, JSON.stringify(state));
   } catch (e) {
     alert("Could not save: browser storage is full or blocked. Export a backup now.");
   }
 }
+
+/** Another tab saved: take over its state, keeping project objects that open views hold on to. */
+export function reloadFromStorage() {
+  const next = load();
+  next.projects = next.projects.map((p) => {
+    const mine = getProject(p.id);
+    return mine ? Object.assign(mine, p) : p;
+  });
+  Object.assign(state, next);
+}
+export const isStateKey = (key) => key === KEY;
 
 export function uid() {
   return globalThis.crypto?.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2);
@@ -33,9 +56,7 @@ export function newProject(name) {
     pos: { section: 0, iteration: 1, row: 1, stitch: 0 },
     undo: [],
     text: "",
-    patternId: null,
-    patternType: null,
-    bar: { y: 0, rowHeight: 24, linked: false },
+    copies: [],
     created: Date.now(),
   };
   state.projects.unshift(p);
@@ -56,21 +77,14 @@ export function deleteProject(id) {
 const str = (v, max = 5000) => (typeof v === "string" ? v.slice(0, max) : "");
 const num = (v, d = 0) => (Number.isFinite(v) ? v : d);
 
-function cleanStitch(s) {
-  return {
-    id: str(s.id, 100) || uid(),
-    abbr: str(s.abbr, 40).trim(),
-    name: str(s.name, 200).trim(),
-    steps: Array.isArray(s.steps) ? s.steps.slice(0, 50).map((x) => str(x, 1000)) : [],
-    notes: str(s.notes, 2000),
-  };
-}
+const cleanId = (id) => (validId(id) ? id : uid());
+const cleanStitch = (s) => ({ id: cleanId(s.id), ...stitchData(s) });
 
 function cleanProject(p) {
   const sections = Array.isArray(p.sections) && p.sections.length ? p.sections.slice(0, 50).map((x) => str(x, 100)) : ["Main"];
   const pos = p.pos || {};
   return {
-    id: str(p.id, 100) || uid(),
+    id: cleanId(p.id),
     name: str(p.name, 200) || "Untitled",
     sections,
     pos: {
@@ -80,10 +94,8 @@ function cleanProject(p) {
       stitch: Math.max(0, num(pos.stitch)),
     },
     undo: [],
-    text: str(p.text, 50000),
-    patternId: null, // pattern files are not part of the backup
-    patternType: null,
-    bar: { y: num(p.bar?.y), rowHeight: Math.max(1, num(p.bar?.rowHeight, 24)), linked: !!p.bar?.linked },
+    text: str(p.text, MAX_TEXT),
+    copies: Array.isArray(p.copies) ? p.copies.slice(0, 3).map((x) => str(x, MAX_TEXT)) : [],
     created: num(p.created, Date.now()),
   };
 }
@@ -91,7 +103,8 @@ function cleanProject(p) {
 export function exportBackup() {
   state.lastBackup = Date.now();
   save();
-  const data = { app: "knit-helper", ...state, projects: state.projects.map((p) => ({ ...p, undo: [] })) };
+  const { version, customStitches, lastBackup } = state;
+  const data = { app: "knit-helper", version, customStitches, lastBackup, projects: state.projects.map((p) => ({ ...p, undo: [] })) };
   const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
   const file = new File([blob], `knit-helper-backup-${new Date().toISOString().slice(0, 10)}.json`, { type: "application/json" });
   if (navigator.canShare?.({ files: [file] })) {
